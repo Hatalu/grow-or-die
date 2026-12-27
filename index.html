@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Grow or Die</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%2325b3a6'/><circle cx='10' cy='11' r='2.5'/><circle cx='22' cy='11' r='2.5'/><path d='M7 17h18a9 9 0 0 1-18 0' fill='%230c4a56'/></svg>">
@@ -12,12 +13,15 @@
 </head>
 <body>
   <canvas id="view" aria-label="สนามเกม"></canvas>
-  <div id="dark"></div>
+  <div id="dark"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="frost"></div>
+  <div id="edge" hidden></div>
+  <div id="shower" aria-hidden="true"></div>
   <div id="flash"></div>
 
   <div id="hud" hidden>
     <section class="goal">
-      <p id="wins"><span class="crown" aria-hidden="true">👑</span> Wins <strong></strong><span class="of"></span></p>
+      <p id="wins"><img alt=""> Wins <strong></strong><span class="of"></span></p>
       <div class="bar target" role="meter" aria-label="หลอดเป้าหมาย" aria-valuemin="0" aria-valuemax="100"><i></i><span></span></div>
       <div id="powers"></div>
       <section class="boss" id="boss" hidden><strong></strong><div class="pips"></div><small></small></section>
@@ -29,7 +33,11 @@
     <div id="stick" hidden><i></i></div>
   </div>
 
-  <div id="alert" role="status" hidden><div class="face"></div><p><strong></strong><span></span></p></div>
+  <div id="alert" role="status" hidden>
+    <div class="card"><div class="tiles"></div></div>
+    <div class="gift"></div>
+    <div class="who"><p class="name"><span class="face"></span><strong></strong></p><p class="sent"></p><p class="does"></p></div>
+  </div>
   <div id="count" aria-live="assertive" hidden></div>
   <div id="splash" role="status" hidden><strong></strong><span></span></div>
   <div id="banner" role="status" hidden></div>

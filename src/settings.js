@@ -35,7 +35,10 @@ export function set(key, value) {
 }
 
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
-export const picture = (url, fallback) => (url ? make('img', { src: url, alt: '', referrerPolicy: 'no-referrer' }) : make('b', { textContent: fallback }));
+/** A picture that turns into `spare` (a wrapped present unless given) when there is none or it fails to load. */
+export function picture(url, spare = eventPictures.gift) {
+  return make('img', { alt: '', referrerPolicy: 'no-referrer', onerror() { this.onerror = null; this.src = spare; }, src: url || spare });
+}
 
 /** Pictures of what each event does, drawn from the game's own models by main.js. */
 export const eventPictures = {};
@@ -43,13 +46,12 @@ const PAGE = 7, PAGE_SECONDS = 6;
 let page = 0;
 /** The bingo card and "this gift does that", a few rows at a time. */
 export function drawLegend(card = new Set()) {
-  const does = (e) => picture(eventPictures[e.id], e.icon);
-  const row = (side, from, to, text, label) => make('li', { className: side, ariaLabel: label }, from, make('i', { textContent: '▶' }), to, make('strong', { textContent: text }));
+  const row = (side, from, to, text, label) => make('li', { className: side, ariaLabel: label }, from, make('i'), to, make('strong', { textContent: text }));
   const on = EVENTS.filter((e) => assigned[e.id]);
-  const rows = on.map((e) => row(e.side, picture(assigned[e.id].image, '🎁'), does(e), effectText(e, store.target), `${assigned[e.id].name}: ${e.label}`));
+  const rows = on.map((e) => row(e.side, picture(assigned[e.id].image), picture(eventPictures[e.id]), effectText(e, store.target), `${assigned[e.id].name}: ${e.label}`));
   // Three pranks, then one help, so every page shows both.
   const pranks = rows.filter((r) => r.className === 'prank'), helps = rows.filter((r) => r.className === 'help');
-  helps.push(...[['❤️', 'apple', 'กดใจ'], ['➕', 'snack', 'ติดตาม'], ['↗️', 'magnet', 'แชร์']].map(([icon, id, text]) => row('help', picture('', icon), picture(eventPictures[id], '🍎'), text, text)));
+  helps.push(...[['like', 'apple', 'กดใจ'], ['follow', 'snack', 'ติดตาม'], ['share', 'magnet', 'แชร์']].map(([from, id, text]) => row('help', picture(eventPictures[from]), picture(eventPictures[id]), text, text)));
   const mixed = [];
   const share = pranks.length / Math.max(1, helps.length);
   while (pranks.length || helps.length) mixed.push(...((pranks.length / Math.max(1, helps.length) >= share && pranks.length) || !helps.length ? pranks : helps).splice(0, 1));
@@ -58,7 +60,7 @@ export function drawLegend(card = new Set()) {
   $('#gifts ul').replaceChildren(...mixed.slice(page * PAGE, (page + 1) * PAGE));
   const ids = bingoIds();
   $('#bingo').hidden = !store.bingo || !ids.length;
-  $('#bingo div').replaceChildren(...ids.map((id) => make('span', { className: card.has(id) ? 'got' : '', title: assigned[id].name }, picture(assigned[id].image, '🎁'))));
+  $('#bingo div').replaceChildren(...ids.map((id) => make('span', { className: card.has(id) ? 'got' : '', title: assigned[id].name }, picture(assigned[id].image))));
 }
 export const bingoIds = () => BINGO.filter((id) => assigned[id]);
 export function turnPage(card) { page++; drawLegend(card); }
@@ -75,7 +77,7 @@ function drawChoices(test) {
     select.addEventListener('focus', () => { const was = select.value; select.replaceChildren(select.options[0], select.options[1], ...sorted.map(option)); select.value = was; }, { once: true });
     select.value = store.choices[e.id] ?? '';
     select.onchange = () => { if (select.value) store.choices[e.id] = select.value; else delete store.choices[e.id]; refresh(test); };
-    return make('li', { className: e.side }, make('b', { textContent: e.icon }), make('span', { textContent: e.label }), select, make('button', { type: 'button', textContent: 'ลอง', onclick: () => test(e.id) }));
+    return make('li', { className: e.side }, picture(eventPictures[e.id]), make('span', { textContent: e.label }), select, make('button', { type: 'button', textContent: 'ลอง', onclick: () => test(e.id) }));
   }));
 }
 

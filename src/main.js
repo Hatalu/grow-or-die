@@ -3,7 +3,7 @@ import { loadCharacters, loadProps, Character, setupLook } from './assets.js';
 import { buildWorld, ARENA } from './world.js';
 import { Effects } from './effects.js';
 import { BOSSES, FOODS, MONSTERS, SPARE, canEat, hitLoss, massOf, pick, ringHits, sizeFor, sizeOf, tickRound } from './logic.js';
-import { eventById, eventForGift, markBingo, pointsOf } from './events.js';
+import { effectText, eventById, eventForGift, markBingo, pointsOf } from './events.js';
 import { PAGE_SECONDS, assigned, bingoIds, drawLegend, eventPictures, picture, set, setupSettings, store, turnPage } from './settings.js';
 import { play as sound, setTense, setVolume, wake } from './sound.js';
 
@@ -17,13 +17,13 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 260);
 const sun = setupLook(renderer, scene);
 const fx = new Effects(scene);
-let props, icons;
+let props, heartPicture;
 
 // One coloured ring per monster shows who can eat whom.
 const ringGeo = new THREE.RingGeometry(0.82, 0.95, 40).rotateX(-Math.PI / 2);
 const ringMat = Object.fromEntries(Object.entries({ eat: '#5cf07a', run: '#ff4a3a', same: '#ffd84a' }).map(([k, color]) => [k, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })]));
 
-const game = { on: false, player: null, monsters: [], food: [], boss: null, time: 0, score: 0, shake: 0, likes: [], likeGap: 0, queue: [], gap: 0, bingo: new Set(), bingoWins: 0, round: { left: null } };
+const game = { on: false, player: null, monsters: [], food: [], boss: null, time: 0, score: 0, shake: 0, pause: 0, likes: [], likeGap: 0, queue: [], gap: 0, bingo: new Set(), bingoWins: 0, round: { left: null } };
 
 /** The sender's name floats over what they sent, with a heart above it for likes. */
 function nameTag(text, heart = false) {
@@ -35,7 +35,7 @@ function nameTag(text, heart = false) {
   g.lineWidth = 14; g.strokeStyle = '#4a0f24'; g.fillStyle = '#ffe27a';
   const y = c.height - 46;
   g.strokeText(text, 256, y, 480); g.fillText(text, 256, y, 480);
-  if (heart) { g.font = '112px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; g.fillText('❤️', 256, 66); }
+  if (heart) g.drawImage(heartPicture, 186, 0, 140, 140);
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false }));
@@ -50,12 +50,17 @@ function fitTag(tag, width) {
 }
 function dropTag(tag) { scene.remove(tag); tag.material.map.dispose(); tag.material.dispose(); }
 
+const MIDDLE = 1.05;
 class Actor {
   constructor(kind, size, x, z, owner = '') {
     this.kind = kind;
     this.info = MONSTERS[kind] ?? BOSSES[kind];
     this.ch = new Character(kind);
-    this.obj = this.ch.root;
+    // The body hangs on a pivot in its middle, so it can tumble, lie down and stand on its head.
+    this.pivot = new THREE.Group();
+    this.pivot.add(this.ch.root);
+    this.ch.root.position.y = -MIDDLE;
+    this.obj = new THREE.Group().add(this.pivot);
     this.pos = this.obj.position.set(x, 0, z);
     this.mass = massOf(size);
     this.shown = size * 0.2; // pops in
@@ -66,7 +71,7 @@ class Actor {
     this.wander = rand(0, 6.28);
     this.biteWait = 0;
     this.spin = 0;
-    this.hop = 0;
+    this.hop = this.roll = this.flat = this.dizzy = this.drop = 0;
     this.tired = 0;
     this.chasing = 0;
     this.dash = 0;
@@ -86,7 +91,7 @@ class Actor {
   move(dt, speed) {
     const going = this.dir.lengthSq() > 0.01;
     this.pos.addScaledVector(this.dir, speed * dt).addScaledVector(this.push, dt);
-    this.push.multiplyScalar(Math.exp(-5 * dt));
+    this.push.multiplyScalar(Math.exp((this.roll > 0 ? -2.4 : -5) * dt));
     const r = Math.hypot(this.pos.x, this.pos.z), max = ARENA - this.radius * 0.6;
     if (r > max) { this.pos.x *= max / r; this.pos.z *= max / r; }
     if (going) {
@@ -98,7 +103,7 @@ class Actor {
     this.obj.rotation.y = this.heading + this.spin * 13;
     if (this.hop > 0) { this.hop = Math.max(0, this.hop - dt); this.pos.y = Math.sin((this.hop / 0.7) * Math.PI) * 3; }
     this.shown = damp(this.shown, this.size, 7, dt);
-    this.obj.scale.setScalar(this.shown);
+    this.pose(dt);
     // Bigger bodies take slower, longer strides.
     // Out of view: keep thinking and moving, skip the drawing work.
     this.obj.visible = this === game.player || this.dist(game.player) - this.radius < 26 + game.player.shown * 9;
@@ -110,6 +115,36 @@ class Actor {
       const p = game.player.size;
       this.ring.material = canEat(p, this.size) ? ringMat.eat : canEat(this.size, p) ? ringMat.run : ringMat.same;
     }
+  }
+
+  /** Sends the body flying and rolling head over heels. */
+  launch(dir, speed, seconds, turns) {
+    this.push.copy(dir).multiplyScalar(speed);
+    this.heading = Math.atan2(dir.x, dir.z);
+    this.roll = this.rollFor = seconds;
+    this.turns = turns;
+  }
+  /** No control while flying or flattened. */
+  get helpless() { return this.roll > 0 || this.flat > 0; }
+
+  pose(dt) {
+    const { rotation, position } = this.pivot, me = this === game.player, t = game.timers;
+    if (this.roll > 0) {
+      const before = 1 - this.roll / this.rollFor;
+      this.roll = Math.max(0, this.roll - dt);
+      const u = 1 - this.roll / this.rollFor;
+      // Three bounces, each lower than the last.
+      const [from, to, high] = u < 0.5 ? [0, 0.5, 3.6] : u < 0.8 ? [0.5, 0.8, 1.4] : [0.8, 1, 0.5];
+      this.pos.y = Math.sin(((u - from) / (to - from)) * Math.PI) * high * (0.7 + this.shown * 0.3);
+      if ((before < 0.5 && u >= 0.5) || (before < 0.8 && u >= 0.8)) { fx.spray(this.pos, ['#fff3d0', '#d8c08a', '#a9d86a'], 14, 6, 1.6); fx.ring(this.pos, this.shown * 2, '#fff3d0', 0.35); sound('squeak'); game.shake = Math.max(game.shake, 0.45); }
+      rotation.x = this.roll > 0 ? this.turns * Math.PI * 2 * (1 - (1 - u) ** 1.7) : 0;
+    } else rotation.x = damp(rotation.x, me && t.slip > 0 ? -1.45 : 0, 9, dt); // on its back
+    rotation.z = damp(rotation.z, me && t.reverse > 0 ? Math.PI : 0, 7, dt); // on its head
+    position.y = MIDDLE - 0.35 * Math.abs(Math.sin(this.roll > 0 ? 0 : rotation.x));
+    this.flat = Math.max(0, this.flat - dt);
+    this.dizzy = Math.max(0, this.dizzy - dt);
+    const q = Math.min(1, this.flat / 0.12), wide = this.shown * (1 + 0.8 * q);
+    this.obj.scale.set(wide, this.shown * (1 - 0.87 * q), wide);
   }
 
   mouth(out = new THREE.Vector3()) {
@@ -140,9 +175,9 @@ function spot(awayFrom = 0) {
   }
 }
 
-/** A place between near and far from the player, inside the arena. */
+/** A place between near and far from the player, inside the arena. A narrow screen shows little to the sides, so there it is above or below. */
 function around(near, far) {
-  const p = game.player.pos, a = rand(0, 6.28), r = rand(near, far);
+  const p = game.player.pos, a = camera.aspect < 1 ? rand(-0.65, 0.65) + (Math.random() < 0.5 ? 1.57 : -1.57) : rand(0, 6.28), r = rand(near, far);
   const v = new THREE.Vector3(p.x + Math.cos(a) * r, 0, p.z + Math.sin(a) * r);
   return v.clampLength(0, ARENA - 2);
 }
@@ -161,11 +196,16 @@ function rain(n, kind, far = 9) {
   for (let i = 0; i < n && game.food.length < FOOD_MAX; i++) { const at = around(1.5, far + game.player.size); addFood(kind, at.x, at.z, rand(8, 20)); }
 }
 
+/** Food thrown in an arc. It can be eaten once it lands. */
+function toss(kind, from, to) {
+  const t = 0.9, f = addFood(kind, from.x, from.z, from.y);
+  f.fly = new THREE.Vector3((to.x - from.x) / t, 11 * t - from.y / t, (to.z - from.z) / t);
+  return f;
+}
+
 /** One like is one piece of food that pops out of the player, with a heart and the viewer's name on it. */
 function popHeart(user) {
-  const p = game.player, from = p.mouth(), to = around(3.5 + p.size * 1.5, 6 + p.size * 2.2), t = 0.9;
-  const f = addFood(['apple', 'berry', 'banana'][Math.floor(rand(0, 3))], from.x, from.z, from.y);
-  f.fly = new THREE.Vector3((to.x - from.x) / t, 11 * t - from.y / t, (to.z - from.z) / t);
+  const p = game.player, f = toss(['apple', 'berry', 'banana'][Math.floor(rand(0, 3))], p.mouth(), around(3.5 + p.size * 1.5, 6 + p.size * 2.2));
   f.tag = nameTag(user, true);
   scene.add(f.tag);
   sound('pop');
@@ -179,10 +219,12 @@ function serveLikes(dt) {
 }
 
 function addMonster(kind, size, seconds, owner) {
-  const at = around(9 + size * 2, 14 + size * 2);
+  const at = around(6 + size * 2, 9 + size * 2);
   const m = new Actor(kind, size, at.x, at.z, owner);
   m.left = seconds;
+  m.hop = 0.7;
   game.monsters.push(m);
+  fx.portal(m.pos, size * 2.6, MONSTERS[kind].damage ? '#ff6a8a' : '#8affb0');
   fx.ring(m.pos, size * 3, MONSTERS[kind].damage ? '#ff5a4a' : '#5cf07a');
 }
 function leave(a) {
@@ -323,6 +365,15 @@ function bossTurn(b, dt) {
   if (b.stun > 0 || b.leap > 0) b.dir.set(0, 0, 0);
   else b.dir.set(p.pos.x - b.pos.x, 0, p.pos.z - b.pos.z).normalize();
   b.move(dt, b.info.speed);
+  if (b.drop > 0) {
+    b.drop -= dt;
+    b.pos.y = Math.max(0, b.drop / 0.8) ** 2 * 26;
+    if (b.drop > 0) return;
+    sound('boom');
+    game.shake = 1.1;
+    fx.shockwave(b.pos.clone(), 10, () => {});
+    fx.spray(b.pos, ['#fff3d0', '#c9a0ff', '#a9d86a'], 40, 12, 2.4);
+  }
   b.pos.y = b.leap > 0 ? Math.sin((b.leap / 0.8) * Math.PI) * 3.2 : 0;
 
   if (b.stun <= 0 && b.skill <= 0 && d < 20) {
@@ -363,68 +414,238 @@ function bossTurn(b, dt) {
 
 // ---------- what viewers send ----------
 const timed = (key, seconds, note = key) => (n) => { game.timers[key] = Math.min(60, game.timers[key] + seconds * n); sound(note); return n; };
+const SHOUTS = { 'ป้าบ!': '#ff3d6a', 'ลื่นปรื๊ด!': '#ffb01f', 'กลับหัว!': '#a23aff', 'พรึ่บ!': '#3a2a7a', 'แข็งโป๊ก!': '#2a9be8', 'โฮกกก!': '#e0352a', 'ตู้มมม!': '#ff6a1f', 'แบนแต๊ดแต๋!': '#8a3aff', 'ดูดดด!': '#e0352a', 'เปรี้ยง!': '#2a8be8', 'กันได้หมด!': '#1fae7a', 'คูณสอง!': '#ff7a2a', 'อิ่มจุก!': '#1fae7a' };
+/** A comic shout over someone's head. */
+function yell(text, who = game.player) {
+  const s = who.shown;
+  fx.shout(text, new THREE.Vector3(who.pos.x, who.pos.y + s * 3.7, who.pos.z), 5.8 * (11 + game.player.shown * 5.2) / 16.2, SHOUTS[text]);
+}
+/** The blow lands: everything stops for a blink, then shakes. */
+function smack(text, shake = 1) {
+  game.shake = Math.max(game.shake, shake);
+  game.pause = 0.1;
+  fx.burst(game.player.mouth(), game.player.size * 1.8);
+  if (text) yell(text);
+}
+const ease = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
+/** Something falls from the sky, bounces once, then calls burst(position). */
+function parcel(name, at, size, burst) {
+  const o = props[name].clone();
+  sound('fall');
+  fx.warning(at, size * 0.8, 0.5);
+  fx.prop(o, 1.05, (k) => {
+    const t = k * 1.05, y = t < 0.5 ? (1 - (t / 0.5) ** 2) * 20 : Math.sin(Math.min(1, (t - 0.5) / 0.4) * Math.PI) * 1.6;
+    if (t >= 0.5 && !o.userData.down) { o.userData.down = true; sound('bonk'); game.shake = Math.max(game.shake, 0.5); fx.ring(at, size * 1.8, '#fff3d0', 0.4); fx.spray(at, ['#fff3d0', '#a9d86a'], 12, 6, 1.5); }
+    const q = Math.max(0, 1 - Math.abs(t - 0.53) / 0.09) + ease(0.9, 1.05, t) * -0.5; // squash on landing, swell before bursting
+    o.position.set(at.x, y, at.z);
+    o.rotation.y = 0.5 + t * 2.5;
+    o.scale.set(size * (1 + 0.35 * q * (q > 0 ? 1 : -1)), size * (1 - 0.4 * q), size * (1 + 0.35 * q * (q > 0 ? 1 : -1)));
+  }, () => { const from = at.clone().setY(size * 0.6); fx.burst(from, size * 1.3); fx.spray(from, ['#ffd84a', '#ff7ad0', '#7af4ff', '#ffffff'], 34, 9, 2); sound('big'); burst(from); });
+}
+const treats = (from, list) => { for (const kind of list) if (game.food.length < FOOD_MAX) toss(kind ?? pick(FOODS), from, from.clone().setY(0).add(new THREE.Vector3(rand(-1, 1), 0, rand(-1, 1)).setLength(rand(1.5, 6.5))).clampLength(0, ARENA - 2)); };
+
 const summon = (kind) => (n, e) => {
-  const [x, z] = spot(16);
-  const b = new Actor(kind, BOSSES[kind].size, x, z, `บอสของ ${e.user}`);
-  game.boss = Object.assign(b, { bites: b.info.bites, left: b.info.stay, stun: 0, skill: 2.5, leap: 0 });
-  fx.ring(b.pos, 9, '#c98bff', 1);
-  game.shake = 1;
+  const at = around(9, 11), b = new Actor(kind, BOSSES[kind].size, at.x, at.z, `บอสของ ${e.user}`);
+  game.boss = Object.assign(b, { bites: b.info.bites, left: b.info.stay, stun: 1.8, skill: 3.6, leap: 0, drop: 0.8 });
+  b.pos.y = 26;
+  fx.warning(at, b.size * 1.6, 0.8);
+  splash('บอสบุก!', b.info.label, 1.8, 'bad');
+  edge('siren', 2.6);
+  sound('siren');
   sound('roar');
   return 1;
 };
 /** Each one carries out up to n of the same event and returns how many it did. The rest wait their turn. */
 const ACTS = {
+  /** A giant foot swings in from behind and boots the player across the field. */
   kick() {
-    const p = game.player, a = rand(0, 6.28);
-    p.push.set(Math.cos(a) * 65, 0, Math.sin(a) * 65);
-    p.hop = 0.7;
-    p.spin = 0.7;
-    game.shake = 0.5;
-    sound('kick');
-    fx.burst(p.mouth(), p.size * 1.3);
-    rain(3, 'berry', 5);
+    const p = game.player, s = p.size, a = rand(-0.5, 0.5), size = s * 1.35;
+    const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    if (p.pos.x > ARENA * 0.3 || (p.pos.x > -ARENA * 0.3 && Math.random() < 0.5)) dir.x *= -1; // never straight into the near wall
+    const leg = new THREE.Group(), foot = props.foot.clone();
+    foot.position.y = -2.1;
+    leg.add(foot);
+    leg.rotation.set(0, Math.atan2(dir.x, dir.z), 0, 'YXZ');
+    sound('whoosh');
+    let hit = false;
+    fx.prop(leg, 1.3, (k) => {
+      const t = k * 1.3;
+      // Back, a short hold, then through.
+      leg.rotation.x = 1.3 * ease(0, 0.34, t) - 2.3 * ease(0.44, 0.6, t);
+      leg.scale.setScalar(Math.max(0.01, size * Math.min(1, t / 0.14) * (1 - ease(1, 1.3, t))));
+      if (!hit) leg.position.copy(p.pos).addScaledVector(dir, -(s * 0.7 + size * 0.75)).setY(size * 2.1 + s * 0.15);
+      if (hit || t < 0.52) return;
+      hit = true;
+      p.launch(dir, 34, 1.35, 4);
+      p.dizzy = 3.2;
+      smack('ป้าบ!');
+      sound('bonk'); sound('kick');
+      fx.spray(p.mouth(), ['#ffd84a', '#ffffff', '#ff7ad0'], 30, 11, 2);
+      rain(3, 'berry', 5);
+    });
     return 1;
   },
-  slip: timed('slip', 5),
-  reverse: timed('reverse', 8),
-  dark: timed('dark', 8),
-  freeze: timed('freeze', 3.5),
+  slip(n) {
+    const p = game.player;
+    p.launch(new THREE.Vector3(Math.sin(p.heading), 0, Math.cos(p.heading)), 16, 0.7, -1);
+    p.dizzy = 5 * n + 1;
+    smack('ลื่นปรื๊ด!', 0.5);
+    for (let i = 0; i < 5; i++) { // skins scattered about, only for show
+      const at = around(2, 5.5 + p.size), o = props.peel.clone();
+      o.rotation.y = rand(0, 6);
+      fx.prop(o, 5, (k) => { o.position.set(at.x, Math.max(0, 9 - k * 90), at.z); o.scale.setScalar(Math.max(0.01, (0.9 + p.size * 0.2) * Math.min(1, (1 - k) * 8))); });
+    }
+    return timed('slip', 5)(n);
+  },
+  reverse(n) {
+    fx.portal(game.player.pos, game.player.size * 4, '#ff9ae6', 1.4);
+    smack('กลับหัว!', 0.5);
+    return timed('reverse', 8)(n);
+  },
+  /** A bulb comes down, flickers and pops. Then it is dark. */
+  dark(n) {
+    const p = game.player, o = props.bulb.clone();
+    sound('whoosh');
+    fx.prop(o, 1.15, (k) => {
+      const t = k * 1.15;
+      o.position.set(p.pos.x, p.shown * 2.3 + (1 - ease(0, 0.35, t)) * 12, p.pos.z);
+      o.scale.setScalar(p.shown * (1.5 + 0.5 * ease(0.9, 1.15, t)));
+      o.rotation.z = Math.sin(t * 14) * 0.18;
+      const off = t > 0.45 && Math.floor(t * 11) % 2 === 0;
+      if (off !== !!o.userData.off) { o.userData.off = off; $('#dark').classList.toggle('on', off || game.timers.dark > 0); if (off) sound('crack'); }
+    }, () => {
+      fx.spray(o.position, ['#fff3a0', '#ffffff', '#ffb520'], 40, 9, 1.8);
+      fx.burst(o.position, p.size * 1.6);
+      sound('crack');
+      smack('พรึ่บ!', 0.6);
+      timed('dark', 8)(n);
+    });
+    return n;
+  },
+  /** A block of ice drops on the player and spikes shoot up around it. */
+  freeze(n) {
+    const p = game.player, o = props.icecube.clone(), at = p.pos.clone().setY(0);
+    sound('fall');
+    fx.prop(o, 0.4, (k) => { o.position.set(p.pos.x, (1 - k * k) * 18, p.pos.z); o.scale.setScalar(p.shown * 2.4); }, () => {
+      timed('freeze', 3.5)(n);
+      at.copy(p.pos).setY(0);
+      sound('boom');
+      smack('แข็งโป๊ก!');
+      fx.spray(p.mouth(), ['#c9f6ff', '#ffffff', '#6fd3ee'], 44, 10, 2);
+      fx.ring(at, p.size * 5, '#c9f6ff', 0.7);
+      for (let i = 0; i < 9; i++) {
+        const c = props.crystal_blue.clone(), a = (i * Math.PI * 2) / 9, r = p.shown * 1.9;
+        c.position.set(at.x + Math.cos(a) * r, 0, at.z + Math.sin(a) * r);
+        c.rotation.set(Math.sin(a) * 0.35, a, -Math.cos(a) * 0.35);
+        let up = 0;
+        fx.prop(c, 3.6 * n + 0.6, (k, dt) => { up = damp(up, game.timers.freeze > 0 ? 1 : 0, 16, dt); c.scale.setScalar(Math.max(0.01, up * p.shown * (0.75 + 0.3 * (i % 2)))); });
+      }
+    });
+    return n;
+  },
   monster(n, e) {
     const k = Math.min(n, MONSTER_MAX - game.monsters.length);
     for (let i = 0; i < k; i++) addMonster(pick(MONSTERS), game.player.size * rand(1.15, 1.35), 20, e.user);
     sound('roar');
+    game.shake = Math.max(game.shake, 0.6);
+    yell('โฮกกก!', game.monsters.at(-1));
     return k;
   },
   meteor() {
     const p = game.player;
-    for (let i = 0; i < 9; i++) fx.run(0.05 + i * 0.3, () => {}, () => { const at = i % 3 ? around(1, 8) : p.pos.clone().addScaledVector(p.dir, 5).setY(0); fall(); fx.meteor(at, 2.6, () => impact(at, 14)); });
+    edge('siren', 3);
+    sound('siren');
+    for (let i = 0; i < 9; i++) fx.run(0.05 + i * 0.3, () => {}, () => { const at = i % 3 ? around(1, 8) : p.pos.clone().addScaledVector(p.dir, 5).setY(0); fall(); fx.meteor(at, 2.6, () => { if (!i) yell('ตู้มมม!'); impact(at, 14); }); });
     return 1;
   },
+  /** A squeaky hammer flattens the player, who springs back smaller. */
   half(n) {
-    flash('#8a3aff');
-    sound('shrink');
-    fx.spray(game.player.mouth(), ['#c98bff', '#ffffff'], 30, 8, 2);
+    const p = game.player, s = p.size, size = s * 2, side = p.pos.x > 0 ? 1 : -1, o = props.hammer.clone();
+    sound('whoosh');
+    let hit = false;
+    fx.prop(o, 1.35, (k) => {
+      const t = k * 1.35;
+      o.rotation.z = side * (0.75 * ease(0, 0.4, t) - (0.75 + Math.PI / 2) * ease(0.5, 0.62, t) ** 2 + 0.9 * ease(1, 1.35, t));
+      o.scale.setScalar(Math.max(0.01, size * Math.min(1, t / 0.14) * (1 - ease(1.1, 1.35, t))));
+      if (!hit) o.position.set(p.pos.x - side * 1.33 * size, 0.62 * size + s * 0.28, p.pos.z);
+      if (hit || t < 0.62) return;
+      hit = true;
+      p.flat = 1.15;
+      p.dizzy = 3;
+      flash('#8a3aff');
+      smack('แบนแต๊ดแต๋!', 1.2);
+      sound('bonk'); sound('squeak'); sound('shrink');
+      fx.ring(p.pos, s * 5, '#fff3d0', 0.5);
+      fx.spray(p.pos, ['#c98bff', '#ffffff', '#fff3d0'], 44, 11, 2.2);
+    });
     return n;
   },
   king: summon('king'),
   galaxy: summon('galaxy'),
-  winDown(n) { addWins(-n); flash('#ff0040'); game.shake = 1; sound('loseWin'); splash(`WIN -${n}`, `${store.wins}/${store.goal}`, 2, 'bad'); return n; },
-  snack(n) { const k = Math.min(n, 4); rain(8 * k); sound('power'); return k; },
-  magnet: timed('magnet', 10, 'power'),
-  bolt: timed('bolt', 8, 'power'),
+  /** A thief's hand comes down, takes the trophy off the player's head and is gone. */
+  winDown(n) {
+    addWins(-n); // counted at once, so a new round cannot cancel it
+    const p = game.player, o = new THREE.Group(), cup = props.trophy.clone(), hand = props.hand.clone();
+    o.add(cup, hand);
+    let took = false;
+    fx.prop(o, 1.9, (k) => {
+      const t = k * 1.9, s = p.shown;
+      o.position.set(p.pos.x, p.pos.y + s * 2.15 + ease(1, 1.8, t) ** 2 * 20, p.pos.z);
+      o.scale.setScalar(s * 1.35);
+      cup.scale.setScalar(Math.max(0.01, Math.min(1, t / 0.2)));
+      hand.position.y = 0.55 + (1 - ease(0.15, 0.65, t)) * 9;
+      o.rotation.z = took ? Math.sin(t * 26) * 0.14 : 0;
+      if (took || t < 0.7) return;
+      took = true;
+      sound('loseWin');
+      flash('#ff0040');
+      smack('');
+      splash(`WIN -${n}`, `${store.wins} / ${store.goal}`, 2, 'bad');
+    });
+    sound('whoosh');
+    return n;
+  },
+  snack(n) {
+    const k = Math.min(n, 4);
+    for (let i = 0; i < k; i++) parcel('giftbox', around(2.5 + game.player.size, 4 + game.player.size), 1.6, (from) => treats(from, Array(8)));
+    return k;
+  },
+  magnet(n) { smack('ดูดดด!', 0.3); return timed('magnet', 10, 'power')(n); },
+  bolt(n) {
+    const p = game.player;
+    for (let i = 0; i < 4; i++) fx.run(0.02 + i * 0.13, () => {}, () => { fx.lightning(p.pos, 0.8 + p.size * 0.35); flash('#bff4ff'); });
+    sound('zap');
+    smack('เปรี้ยง!', 0.8);
+    return timed('bolt', 8, 'power')(n);
+  },
   shield(n) {
     for (const k of ['slip', 'reverse', 'dark', 'freeze', 'slow']) game.timers[k] = 0;
     fx.levelUp(game.player.pos, game.player.size);
+    smack('กันได้หมด!', 0.3);
     return timed('shield', 12, 'power')(n);
   },
-  double: timed('double', 15, 'power'),
+  double(n) {
+    fx.levelUp(game.player.pos, game.player.size);
+    fx.spray(game.player.mouth(), ['#ffcf2a', '#ff7a2a', '#ffffff'], 40, 9, 2);
+    smack('คูณสอง!', 0.3);
+    return timed('double', 15, 'power')(n);
+  },
   feast(n, e) {
-    rain(24); rain(8, 'goldfruit'); rain(3, 'egg');
-    for (let i = 0; i < 4 && game.monsters.length < MONSTER_MAX; i++) addMonster('jelly', game.player.size * 0.6, 25, `ของ ${e.user}`);
-    sound('power');
+    parcel('burger', around(3 + game.player.size, 4 + game.player.size), 3.2 + game.player.size * 0.5, (from) => {
+      treats(from, [...Array(24), ...Array(8).fill('goldfruit'), 'egg', 'egg', 'egg']);
+      for (let i = 0; i < 4 && game.monsters.length < MONSTER_MAX; i++) addMonster('jelly', game.player.size * 0.6, 25, `ของ ${e.user}`);
+      game.shake = 1;
+      yell('อิ่มจุก!');
+    });
     return 1;
   },
-  winUp(n) { winBy(n, 'แถมให้!'); return n; },
+  winUp(n) {
+    const p = game.player, o = props.trophy.clone();
+    fx.prop(o, 3, (k) => { const t = k * 3; o.position.set(p.pos.x, p.pos.y + p.shown * 2.2 + (1 - ease(0, 0.6, t)) * 12, p.pos.z); o.rotation.y = t * 4; o.scale.setScalar(Math.max(0.01, p.shown * 1.7 * (1 - ease(2.7, 3, t)))); });
+    fx.levelUp(p.pos, p.size);
+    winBy(n, 'แถมให้!');
+    return n;
+  },
 };
 const READY = {
   monster: () => game.monsters.length < MONSTER_MAX, snack: () => game.food.length < FOOD_MAX - 20, feast: () => game.food.length < FOOD_MAX - 40,
@@ -447,7 +668,7 @@ function serve(dt) {
   gain(pointsOf(eventById[e.id], store.target) * done);
   e.told = e.count -= done;
   if (e.count > 0) game.queue.push(e); // back of the line, so one big streak does not block everyone
-  game.gap = Math.max(0.35, 1.2 - game.queue.length * 0.1);
+  game.gap = Math.max(0.45, 1.7 - game.queue.length * 0.12); // long enough to enjoy each one, quicker when a crowd is waiting
 }
 
 /** Everything from TikTok arrives here: { kind, user, avatar, count, gift }. */
@@ -463,8 +684,8 @@ function receive(e) {
     if (mine) mine.count = Math.min(30, mine.count + e.count); else game.likes.push({ user: e.user, count: Math.min(30, e.count) });
     if (game.likes.length > 60) game.likes.shift();
   } else if (e.kind === 'follow') {
-    enqueue({ id: 'snack', user: e.user, avatar: e.avatar, count: 1, how: 'กดติดตาม' });
-  } else if (e.kind === 'share') enqueue({ id: 'magnet', user: e.user, avatar: e.avatar, count: 1, how: 'แชร์ไลฟ์' });
+    enqueue({ id: 'snack', user: e.user, avatar: e.avatar, count: 1, how: 'กดติดตาม', image: eventPictures.follow });
+  } else if (e.kind === 'share') enqueue({ id: 'magnet', user: e.user, avatar: e.avatar, count: 1, how: 'แชร์ไลฟ์', image: eventPictures.share });
 }
 
 // ---------- wins ----------
@@ -530,7 +751,7 @@ function wish(out) {
   for (const k of keys) { out.x += MOVES[k][0]; out.z += MOVES[k][1]; }
   if (out.lengthSq() > 1) out.normalize();
   if (game.timers.reverse > 0) out.negate();
-  if (game.timers.freeze > 0) out.set(0, 0, 0);
+  if (game.timers.freeze > 0 || game.player.helpless) out.set(0, 0, 0);
   return out;
 }
 
@@ -541,14 +762,16 @@ function play(dt) {
   const p = game.player, t = game.timers;
   game.time += dt;
   game.safe -= dt;
+  const frozen = t.freeze > 0;
   for (const k in t) t[k] = Math.max(0, t[k] - dt);
+  if (frozen && !t.freeze) { sound('crack'); game.shake = Math.max(game.shake, 0.5); fx.spray(p.mouth(), ['#c9f6ff', '#ffffff', '#6fd3ee'], 50, 9, 2.4); }
 
   wish(want);
-  if (t.slip > 0) { p.dir.lerp(want, 1 - Math.exp(-1.3 * dt)); p.spin = Math.max(p.spin, 0.5); p.heading += dt * 9; } else p.dir.copy(want);
+  if (t.slip > 0) { p.dir.lerp(want, 1 - Math.exp(-1.3 * dt)); p.spin = Math.max(p.spin, 0.5); p.heading += dt * 14; } else p.dir.copy(want);
   p.mass = massOf(sizeFor(game.score, store.target));
   p.move(dt, (6.4 + p.size * 0.9) * (t.bolt > 0 ? 1.55 : 1) * (t.slow > 0 ? 0.6 : 1));
   p.obj.visible = (game.safe <= 0 || Math.floor(game.safe * 12) % 2 === 0);
-  if (t.bolt > 0 && p.dir.lengthSq() > 0.1) fx.spray(p.pos, ['#7af4ff', '#fff6a0'], 1, 2, 1.1);
+  if (t.bolt > 0 && p.dir.lengthSq() > 0.1) fx.spray(p.pos, ['#7af4ff', '#fff6a0', '#ffffff'], 3, 3, 1.5);
   if (t.slip > 0) fx.spray(p.pos, ['#ffe14a', '#fff6c0'], 1, 3, 1);
 
   for (const m of [...game.monsters]) {
@@ -599,6 +822,7 @@ function play(dt) {
   }
   while (game.food.length < FOOD_COUNT) addFood();
 
+  carry(dt);
   bubble.visible = t.shield > 0 && (t.shield > 2 || Math.floor(t.shield * 6) % 2 === 0);
   bubble.position.set(p.pos.x, p.pos.y + p.shown * 1.05, p.pos.z);
   bubble.scale.setScalar(p.shown * 1.45);
@@ -610,6 +834,38 @@ function play(dt) {
   serveLikes(dt);
   countdown(dt);
   if ((pageWait -= dt) <= 0) { pageWait = PAGE_SECONDS; turnPage(game.bingo); }
+}
+/** What is working on the player right now floats around them until it wears off. */
+const carried = {};
+const OVERHEAD = { reverse: 'swap', magnet: 'magnet', bolt: 'bolt', double: 'times2' };
+let pulse = 0;
+function carry(dt) {
+  const p = game.player, s = p.shown, t = game.timers, now = game.time;
+  const put = (key, prop, on, x, y, z, size) => {
+    let o = carried[key];
+    if (!o) { if (!on) return null; o = carried[key] = props[prop].clone(); o.scale.setScalar(0.01); scene.add(o); }
+    o.scale.setScalar(damp(o.scale.x, on ? size : 0, 10, dt));
+    o.visible = o.scale.x > 0.02;
+    o.position.set(p.pos.x + x, p.pos.y + y, p.pos.z + z);
+    return o;
+  };
+  const above = Object.keys(OVERHEAD).filter((k) => t[k] > 0);
+  for (const k in OVERHEAD) {
+    const i = above.indexOf(k), a = now * 1.6 + (i * Math.PI * 2) / above.length, r = above.length > 1 ? s * 0.95 : 0;
+    const o = put(k, OVERHEAD[k], i >= 0, Math.cos(a) * r, s * 2.35 + Math.sin(now * 4 + i) * s * 0.12, Math.sin(a) * r, s * 0.95);
+    if (o) o.rotation.y = k === 'double' ? Math.sin(now * 3) * 0.5 : now * 3;
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = now * 2.4 + (i * Math.PI * 2) / 3, o = put(`shield${i}`, 'shield', t.shield > 0, Math.sin(a) * s * 1.7, s * 0.55, Math.cos(a) * s * 1.7, s * 0.75);
+    if (o) o.rotation.y = a;
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = now * 5 + (i * Math.PI) / 2, o = put(`star${i}`, 'goldstar', p.dizzy > 0 && !p.roll, Math.sin(a) * s * 0.85, s * (p.flat > 0 ? 0.7 : 1.95), Math.cos(a) * s * 0.85, s * 0.42);
+    if (o) o.rotation.y = a * 1.5;
+  }
+  const skin = put('peel', 'peel', t.slip > 0, 0, 0, 0, s * 1.5);
+  if (skin) skin.rotation.y = now * 10;
+  if (t.magnet > 0 && (pulse -= dt) <= 0) { pulse = 0.4; fx.ring(p.pos, -(9 + p.size), '#ff6a6a', 0.7); }
 }
 const glass = (color, emissive, opacity) => new THREE.MeshPhysicalMaterial({ color, transparent: true, opacity, roughness: 0.05, emissive, emissiveIntensity: 0.5, depthWrite: false });
 const bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 18), glass('#7ae6ff', '#2a9fd8', 0.28));
@@ -637,6 +893,19 @@ function splash(title, small, seconds, mood) {
   el.querySelector('span').textContent = small;
 }
 
+/** The gift itself rains over the screen, more of it for a longer streak. */
+function shower(url, count) {
+  const box = $('#shower');
+  for (let i = 0, n = Math.min(26, 9 + count, 60 - box.childElementCount); i < n; i++) {
+    const el = picture(url);
+    el.style.cssText = `left:${rand(-2, 96)}%;width:${rand(5, 11)}vmin;animation-delay:${rand(0, 0.7)}s;animation-duration:${rand(1.3, 2.3)}s;--turn:${rand(-400, 400)}deg`;
+    el.onanimationend = () => el.remove();
+    box.append(el);
+  }
+}
+/** Colours the rim of the screen for a while. */
+function edge(mood, seconds) { show('#edge', seconds).className = mood; }
+
 let last = { key: '', total: 0, at: 0 };
 function announce(e) {
   const info = eventById[e.id], key = `${e.user}|${e.id}|${e.how}`, now = performance.now();
@@ -645,12 +914,18 @@ function announce(e) {
   if (key === last.key && now - last.at < 5000) last.total += Math.max(0, fresh);
   else last = { key, total: e.count };
   last.at = now;
-  const el = show('#alert', 3.4);
+  const el = show('#alert', 4.2);
   el.className = `pop ${info.side}`;
-  const photo = e.image || e.avatar;
-  el.querySelector('.face').replaceChildren(picture(photo, info.icon));
-  el.querySelector('strong').textContent = `${photo ? `${info.icon} ` : ''}${info.label}${last.total > 1 ? ` x${last.total}` : ''}`;
-  el.querySelector('span').textContent = `${e.user} ${e.how}`;
+  const photo = e.image || eventPictures.gift;
+  el.querySelector('.tiles').style.backgroundImage = `url(${JSON.stringify(photo)})`;
+  el.querySelector('.gift').replaceChildren(picture(photo));
+  el.querySelector('.face').replaceChildren(...(e.avatar ? [picture(e.avatar, eventPictures.follow)] : []));
+  const name = el.querySelector('strong'), letters = e.user.replace(/\p{M}/gu, '').length;
+  name.textContent = e.user;
+  name.style.setProperty('--size', `${THREE.MathUtils.clamp(19 / letters, 1.25, 2.1)}em`); // long names shrink before they are cut
+  el.querySelector('.sent').textContent = `${e.how}${last.total > 1 ? ` x${last.total}` : ''}`;
+  el.querySelector('.does').replaceChildren(picture(eventPictures[e.id]), `${info.label} `, Object.assign(document.createElement('b'), { textContent: effectText(info, store.target) }));
+  shower(photo, last.total);
   sound(info.side);
 }
 
@@ -663,7 +938,6 @@ function bar(q, value, text) {
   el.querySelector('span').textContent = text;
 }
 
-const EFFECT_ICONS = { slip: '🍌', reverse: '🔄', dark: '🌑', freeze: '🧊', slow: '🐌', double: '✖️2' };
 function drawHud() {
   const part = (game.score / store.target) * 100;
   bar('.target', Math.min(100, Math.abs(part)), `${game.score.toLocaleString('en')} / ${store.target.toLocaleString('en')}`);
@@ -672,8 +946,9 @@ function drawHud() {
   $('#wins strong').textContent = store.wins;
   $('#wins .of').textContent = ` / ${store.goal}`;
   $('#dark').classList.toggle('on', game.timers.dark > 0);
+  $('#frost').classList.toggle('on', game.timers.freeze > 0);
   $('#powers').innerHTML = Object.entries(game.timers).filter(([, t]) => t > 0)
-    .map(([k, t]) => `<div>${icons[k] ? `<img src="${icons[k]}" alt="">` : EFFECT_ICONS[k]}<b>${Math.ceil(t)}</b></div>`).join('');
+    .map(([k, t]) => `<div><img src="${eventPictures[k]}" alt=""><b>${Math.ceil(t)}</b></div>`).join('');
   $('#boss').hidden = !game.boss;
   if (game.boss) {
     const b = game.boss;
@@ -746,22 +1021,40 @@ $('#play').addEventListener('click', () => { $('#settings').hidden = true; start
 
 /** Pictures for the screen, taken from the game's own models. */
 function makeIcons() {
-  const s = new THREE.Scene(), c = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+  const s = new THREE.Scene(), c = new THREE.PerspectiveCamera(30, 1, 0.1, 20), SIZE = 176, EDGE = 7;
   s.environment = scene.environment;
   s.add(new THREE.DirectionalLight('#fff', 2).translateZ(4).translateY(3));
-  c.position.set(0, 0.6, 3);
-  renderer.setSize(110, 110, false);
+  c.position.set(0, 0.55, 3);
+  c.lookAt(0, 0, 0);
+  renderer.setSize(SIZE, SIZE, false);
   renderer.setClearColor('#000', 0);
-  const shoot = (o) => { s.add(o); renderer.render(s, c); s.remove(o); return renderer.domElement.toDataURL(); };
-  const pictures = Object.fromEntries(['shield', 'bolt', 'magnet', 'apple', 'banana', 'goldfruit'].map((k) => [k, shoot(props[k].clone())]));
-  for (const k of ['spiky', 'king', 'galaxy']) {
-    const body = new Character(k);
-    body.root.scale.setScalar(0.58);
-    pictures[k] = shoot(new THREE.Group().add(body.root));
-    body.dispose();
-  }
-  Object.assign(eventPictures, { apple: pictures.apple, snack: pictures.apple, slip: pictures.banana, feast: pictures.goldfruit, monster: pictures.spiky, king: pictures.king, galaxy: pictures.galaxy, shield: pictures.shield, bolt: pictures.bolt, magnet: pictures.magnet });
-  return pictures;
+  const canvas = () => Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE });
+  const tint = (from, color, alpha, how) => { const o = canvas(), g = o.getContext('2d'); g.drawImage(from, 0, 0, SIZE, SIZE); g.globalCompositeOperation = how; g.globalAlpha = alpha; g.fillStyle = color; g.fillRect(0, 0, SIZE, SIZE); return o; };
+  /** Fits a model in the frame and cuts it out like a sticker with a white edge. */
+  const shoot = (o, turn = -0.4, shade = 0, tilt = 0) => {
+    const g = new THREE.Group().add(o), box = new THREE.Box3();
+    g.rotation.set(tilt, turn, 0);
+    box.setFromObject(g);
+    const size = box.getSize(new THREE.Vector3()), k = 1.34 / Math.max(size.x, size.y);
+    g.position.copy(box.getCenter(new THREE.Vector3())).multiplyScalar(-k);
+    g.scale.setScalar(k);
+    s.add(g); renderer.render(s, c); s.remove(g);
+    const art = tint(renderer.domElement, '#0a1030', shade, 'source-atop'), white = tint(art, '#ffffff', 1, 'source-in'), out = canvas(), d = out.getContext('2d');
+    for (let a = 0; a < 6.28; a += 0.3) d.drawImage(white, Math.cos(a) * EDGE, Math.sin(a) * EDGE);
+    d.drawImage(art, 0, 0);
+    return out;
+  };
+  const from = (k, ...how) => shoot(props[k].clone(), ...how), url = (o) => o.toDataURL();
+  const cast = (k) => { const body = new Character(k), out = shoot(body.root); body.dispose(); return url(out); };
+  heartPicture = from('heart', 0);
+  const thief = new THREE.Group().add(props.trophy.clone(), props.hand.clone().translateY(0.9));
+  Object.assign(eventPictures, {
+    kick: url(from('foot', -0.9)), slip: url(from('peel', 0.2, 0, 0.55)), reverse: url(from('swap', 0)), monster: cast('spiky'), dark: url(from('bulb', 0, 0.62)), freeze: url(from('icecube', 0.5)),
+    meteor: url(from('comet', 0)), half: url(from('hammer', 0.3)), king: cast('king'), winDown: url(shoot(thief)), galaxy: cast('galaxy'),
+    snack: url(from('apple')), magnet: url(from('magnet')), bolt: url(from('bolt')), shield: url(from('shield')), double: url(from('times2', 0)), feast: url(from('burger')), winUp: url(from('trophy', -0.15)),
+    apple: url(from('apple')), like: url(heartPicture), follow: url(from('follow', 0)), share: url(from('share', 0)), gift: url(from('giftbox', 0.5)), slow: url(from('snowflake', 0)), crown: url(from('crown', 0.2)),
+  });
+  $('#wins img').src = eventPictures.crown;
 }
 
 /** Draws one of everything behind the loading screen, so nothing stutters the first time a viewer sends it. */
@@ -769,7 +1062,9 @@ function rehearse() {
   const at = game.player.pos;
   const cast = [...Object.keys(MONSTERS), ...Object.keys(BOSSES)].map((k) => new Actor(k, 1, 0, 0, 'ก'));
   bubble.visible = ice.visible = true;
-  fx.blackHole(at, 3, 9, () => {}); fx.meteor(at, 2, () => {}); fx.levelUp(at, 1); fx.burst(at, 1); fx.shockwave(at, 3, () => {});
+  fx.blackHole(at, 3, 9, () => {}); fx.meteor(at, 2, () => {}); fx.levelUp(at, 1); fx.burst(at, 1); fx.shockwave(at, 3, () => {}); fx.explode(at, 2); fx.lightning(at, 1); fx.portal(at, 2, '#ffffff');
+  for (const text in SHOUTS) fx.shout(text, at, 1, SHOUTS[text]);
+  for (const k in props) fx.prop(props[k].clone(), 1, () => {});
   fx.update(0.1);
   renderer.render(scene, camera);
   for (const a of cast) a.remove();
@@ -781,6 +1076,7 @@ function rehearse() {
 let hudWait = 0;
 /** Advances everything by dt seconds. Also used by automated play tests. */
 function step(dt) {
+  if (game.pause > 0) { game.pause -= dt; dt *= 0.06; }
   if (game.on) play(dt);
   else game.player.move(dt, 0);
   fx.update(dt);
@@ -789,9 +1085,9 @@ function step(dt) {
 }
 
 try {
-  [props] = await Promise.all([loadProps(), loadCharacters(['slime', ...Object.keys(MONSTERS), ...Object.keys(BOSSES)])]);
+  [props] = await Promise.all([loadProps(), loadCharacters(['slime', ...Object.keys(MONSTERS), ...Object.keys(BOSSES)]), document.fonts.load('700 60px Mitr', 'กA'), document.fonts.load('500 54px Mitr', 'กA')]);
   for (const k in props) props[k].position.set(0, 0, 0);
-  icons = makeIcons();
+  makeIcons();
   buildWorld(scene, props);
   resize();
   reset();
@@ -804,7 +1100,7 @@ try {
     changed: () => { volume(); drawHud(); drawLegend(game.bingo); },
     test(id) {
       if (!game.on) start();
-      enqueue({ id, user: 'ทดสอบ', count: 1, how: 'กดลอง' });
+      enqueue({ id, user: 'ทดสอบ', count: 1, how: `ส่ง ${assigned[id]?.name ?? 'ของขวัญ'}`, image: assigned[id]?.image });
       if (innerWidth < 760) $('#settings').hidden = true;
     },
   });

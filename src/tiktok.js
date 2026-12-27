@@ -2,8 +2,10 @@
 // Used by the Node bridge (live.mjs) and by the browser, which get the same messages with different field names.
 
 const image = (m) => (m?.urlList ?? m?.url_list ?? m?.url ?? m?.mUrls ?? []).find((u) => /^https:\/\//.test(u)) ?? '';
-const person = (u) => ({ user: String(u?.nickname || u?.displayId || u?.uniqueId || 'ผู้ชม').slice(0, 40), avatar: image(u?.avatarThumb ?? u?.profilePicture) });
-export const flatGift = (g) => ({ id: String(g.id), name: String(g.name ?? g.giftName ?? ''), coins: Number(g.diamondCount ?? g.diamond_count ?? 0), image: image(g.image ?? g.giftImage ?? g.icon) });
+/** The game shows no emoji, so names lose theirs. A name made only of emoji falls back to the account name. */
+export const plain = (s) => String(s ?? '').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\ufe0f\u20e3]/gu, '').replace(/\s+/g, ' ').trim();
+const person = (u) => ({ user: (plain(u?.nickname) || u?.displayId || u?.uniqueId || 'ผู้ชม').slice(0, 40), avatar: image(u?.avatarThumb ?? u?.profilePicture) });
+export const flatGift = (g) => ({ id: String(g.id), name: plain(g.name ?? g.giftName), coins: Number(g.diamondCount ?? g.diamond_count ?? 0), image: image(g.image ?? g.giftImage ?? g.icon) });
 
 /** TikTok repeats a streak with a growing total. Reports only what is new, so five roses count as five. */
 export class Streaks {

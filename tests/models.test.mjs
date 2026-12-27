@@ -61,5 +61,5 @@ for (const name of ['slime', 'jelly', 'spiky', 'frosty', 'ember', 'king', 'galax
 
 test('every food and item has a model', () => {
   const names = glb('props').json.nodes.map((n) => n.name);
-  for (const n of [...Object.keys(FOODS), 'shield', 'bolt', 'magnet']) assert.ok(names.includes(n), n);
+  for (const n of [...Object.keys(FOODS), 'shield', 'bolt', 'magnet', 'foot', 'peel', 'swap', 'bulb', 'icecube', 'snowflake', 'comet', 'hammer', 'goldstar', 'trophy', 'hand', 'giftbox', 'times2', 'burger', 'heart', 'crown', 'follow', 'share']) assert.ok(names.includes(n), n);
 });

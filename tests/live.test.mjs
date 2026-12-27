@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BINGO, EVENTS, assignGifts, effectText, eventForGift, markBingo } from '../src/events.js';
-import { Streaks, flatten, followFromBrowser } from '../src/tiktok.js';
+import { Streaks, flatten, followFromBrowser, plain } from '../src/tiktok.js';
 import { follow } from '../live.mjs';
 import { UserOfflineError } from 'tiktok-live-connector';
 
@@ -103,4 +103,13 @@ test('the browser link reads gifts, likes and follows, and stops on a bad key', 
   assert.equal(got.filter((e) => e.kind === 'gift').length, 2, 'a gift seen before the break is not counted again');
   stop(); stop.again();
   assert.ok(made[1].shut); assert.equal(made.length, 2);
+});
+
+test('the game contains no emoji, and viewers\' names lose theirs', () => {
+  const emoji = /[\p{Extended_Pictographic}\p{Regional_Indicator}\ufe0f]/u;
+  const files = ['index.html', 'README.md', 'server.mjs', 'live.mjs', ...['main', 'settings', 'events', 'effects', 'sound', 'tiktok', 'logic', 'world', 'assets'].map((n) => `src/${n}.js`), 'src/style.css', 'src/gifts.json'];
+  for (const f of files) assert.doesNotMatch(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), emoji, f);
+  assert.equal(plain('\u{1F338} Nat\u2764\ufe0f 99 \u{1F1F9}\u{1F1ED}'), 'Nat 99');
+  const like = (user) => flatten('like', { likeCount: 1, user }, new Streaks()).user;
+  assert.equal(like({ nickname: '\u{1F525}\u{1F525}', uniqueId: 'fire' }), 'fire');
 });
