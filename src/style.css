@@ -121,7 +121,7 @@ input:focus-visible, select:focus-visible { outline: 3px solid #ffe27a; outline-
   /* TikTok covers the bottom of a tall screen with chat, so messages stay in the upper part, right of the gifts. */
   #alert { left: auto; right: 12px; top: 10.4em; translate: none; max-width: 70vw; padding-right: 1em; gap: .5em; }
   #alert .face > * { font-size: 2.2em; }
-  #powers { position: absolute; right: -1.5em; top: 20em; flex-direction: column; }
-  .boss { position: absolute; right: -1.5em; top: 13.4em; padding: .2em 1em .3em; white-space: nowrap; }
+  #powers { position: absolute; right: -1.5em; top: 23.5em; flex-direction: column; }
+  .boss { position: absolute; right: -1.5em; top: 17em; padding: .2em 1em .3em; white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { .bar.near, .bar.hit { animation: none; } }
