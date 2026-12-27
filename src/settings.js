@@ -117,6 +117,9 @@ export function setupSettings({ receive, test, changed }) {
   }
   for (const k in FIELDS) set(k, store[k]);
   for (const el of document.querySelectorAll('.web-only')) el.hidden = local;
+  // Tablets cut the connection while another app is in front, often without telling the page.
+  let left = 0;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) left = Date.now(); else if (Date.now() - left > 3000) stop.again?.(); });
   const drawer = $('#settings');
   for (const b of document.querySelectorAll('.open-settings')) b.onclick = () => { drawer.hidden = !drawer.hidden; if (!drawer.hidden) $('#close').focus(); };
   $('#close').onclick = () => { drawer.hidden = true; };

@@ -52,7 +52,7 @@ const CLOSED = {
   4400: ['error', 'ชื่อผู้ใช้ไม่ถูกต้อง', 0], 4401: ['error', 'คีย์ Euler Stream ไม่ถูกต้อง', 0], 4403: ['error', 'คีย์นี้ไม่มีสิทธิ์ดูไลฟ์นี้', 0],
   4404: ['offline', 'ยังไม่พบไลฟ์ของบัญชีนี้ รอเชื่อมให้อัตโนมัติ', 30], 4005: ['offline', 'ไลฟ์จบแล้ว รอเชื่อมให้อัตโนมัติ', 30], 4429: ['error', 'เชื่อมต่อถี่เกินไป ระบบให้พักก่อน', 120],
 };
-/** Connects straight from the browser through Euler Stream, for pages with no bridge. Returns stop(). */
+/** Connects straight from the browser through Euler Stream, for pages with no bridge. Returns stop(), and stop.again() to reconnect now. */
 export function followFromBrowser(user, key, send, Socket = WebSocket) {
   let socket, timer, stopped = false;
   const streaks = new Streaks(); // outlives reconnects, so nothing is counted twice
@@ -63,7 +63,8 @@ export function followFromBrowser(user, key, send, Socket = WebSocket) {
     socket.onmessage = ({ data }) => {
       let frame;
       try { frame = JSON.parse(data); } catch { return; }
-      if (!live) { live = true; send({ kind: 'status', state: 'live', text: `เชื่อมกับ @${user} แล้ว` }); }
+      // The service greets first and only then looks for the room, so wait for something from the room itself.
+      if (!live && (frame.messages ?? [frame]).some((m) => /^(roomInfo|tiktok\.connect|Webcast)/.test(m.type))) { live = true; send({ kind: 'status', state: 'live', text: `เชื่อมกับ @${user} แล้ว` }); }
       for (const m of frame.messages ?? [frame]) {
         const kind = kindOf(m), e = kind && flatten(kind, m.data, streaks);
         if (e) send(e);
@@ -76,6 +77,7 @@ export function followFromBrowser(user, key, send, Socket = WebSocket) {
       if (wait) timer = setTimeout(open, wait * 1000);
     };
   }
+  const drop = () => { clearTimeout(timer); socket.onclose = socket.onmessage = null; socket.close(); };
   open();
-  return () => { stopped = true; clearTimeout(timer); socket.close(); };
+  return Object.assign(() => { stopped = true; drop(); }, { again() { if (!stopped) { drop(); open(); } } });
 }

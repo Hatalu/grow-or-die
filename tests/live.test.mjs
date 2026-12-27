@@ -85,6 +85,8 @@ test('the browser link reads gifts, likes and follows, and stops on a bad key', 
   assert.equal(w.url.searchParams.get('uniqueId'), 'me'); assert.equal(w.url.searchParams.get('apiKey'), 'k&y');
   const user = { userId: '7', uniqueId: 'nat', nickname: 'Nat' }; // field names of schema v2
   const gift = (repeatCount, repeatEnd) => ({ type: 'WebcastGiftMessage', data: { giftId: 5655, groupId: '1', repeatCount, repeatEnd, user, giftDetails: { id: '5655', giftName: 'Rose', diamondCount: 1, giftType: 1, giftImage: { url: ['https://x/r.webp'] } } } });
+  say({ type: 'workerInfo', data: {} });
+  assert.equal(got.length, 1, 'a greeting is not a live room yet');
   say({ type: 'roomInfo', data: {} });
   say(gift(1, 0), gift(3, 0), gift(3, 1));
   say({ type: 'WebcastLikeMessage', data: { likeCount: 12, user } }, { type: 'WebcastSocialMessage', data: { user, common: { displayText: { key: 'pm_main_follow_message_viewer_2' } } } }, { type: 'WebcastChatMessage', data: {} });
@@ -92,5 +94,10 @@ test('the browser link reads gifts, likes and follows, and stops on a bad key', 
   assert.deepEqual(got[2].gift, { id: '5655', name: 'Rose', coins: 1, image: 'https://x/r.webp' });
   w.onclose({ code: 4401 });
   assert.equal(got.at(-1).state, 'error'); assert.equal(made.length, 1);
-  stop(); assert.ok(w.shut);
+  stop.again();
+  assert.ok(w.shut); assert.equal(made.length, 2);
+  made[1].onmessage({ data: JSON.stringify({ messages: [gift(3, 1)] }) });
+  assert.equal(got.filter((e) => e.kind === 'gift').length, 2, 'a gift seen before the break is not counted again');
+  stop(); stop.again();
+  assert.ok(made[1].shut); assert.equal(made.length, 2);
 });

@@ -730,9 +730,14 @@ function reset() {
   for (let i = 0; i < FOOD_COUNT; i++) addFood();
 }
 
+/** Keeps a tablet's screen on during play. The browser lets go of it, and pauses sound, whenever another app is in front. */
+function stayAwake() { if (game.on && !document.hidden) { wake(); navigator.wakeLock?.request('screen').catch(() => {}); } }
+document.addEventListener('visibilitychange', stayAwake);
+addEventListener('pointerup', () => { if (game.on) wake(); });
+
 function start() {
-  wake();
   game.on = true;
+  stayAwake();
   $('#panel').hidden = true;
   $('#hud').hidden = false;
   drawHud();
