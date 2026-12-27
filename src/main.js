@@ -417,8 +417,9 @@ const timed = (key, seconds, note = key) => (n) => { game.timers[key] = Math.min
 const SHOUTS = { 'ป้าบ!': '#ff3d6a', 'ลื่นปรื๊ด!': '#ffb01f', 'กลับหัว!': '#a23aff', 'พรึ่บ!': '#3a2a7a', 'แข็งโป๊ก!': '#2a9be8', 'โฮกกก!': '#e0352a', 'ตู้มมม!': '#ff6a1f', 'แบนแต๊ดแต๋!': '#8a3aff', 'ดูดดด!': '#e0352a', 'เปรี้ยง!': '#2a8be8', 'กันได้หมด!': '#1fae7a', 'คูณสอง!': '#ff7a2a', 'อิ่มจุก!': '#1fae7a' };
 /** A comic shout over someone's head. */
 function yell(text, who = game.player) {
-  const s = who.shown;
-  fx.shout(text, new THREE.Vector3(who.pos.x, who.pos.y + s * 3.7, who.pos.z), 5.8 * (11 + game.player.shown * 5.2) / 16.2, SHOUTS[text]);
+  const wide = 5.8 * (11 + game.player.shown * 5.2) / 16.2;
+  // High enough to leave the action below it in view.
+  fx.shout(text, new THREE.Vector3(who.pos.x, who.pos.y + who.shown * 2.4 + wide * 0.6, who.pos.z), wide, SHOUTS[text]);
 }
 /** The blow lands: everything stops for a blink, then shakes. */
 function smack(text, shake = 1) {
@@ -459,7 +460,7 @@ const summon = (kind) => (n, e) => {
 const ACTS = {
   /** A giant foot swings in from behind and boots the player across the field. */
   kick() {
-    const p = game.player, s = p.size, a = rand(-0.5, 0.5), size = s * 1.35;
+    const p = game.player, s = p.size, a = rand(-0.5, 0.5), size = s * 0.9 + 1.3;
     const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
     if (p.pos.x > ARENA * 0.3 || (p.pos.x > -ARENA * 0.3 && Math.random() < 0.5)) dir.x *= -1; // never straight into the near wall
     const leg = new THREE.Group(), foot = props.foot.clone();
@@ -560,7 +561,7 @@ const ACTS = {
   },
   /** A squeaky hammer flattens the player, who springs back smaller. */
   half(n) {
-    const p = game.player, s = p.size, size = s * 2, side = p.pos.x > 0 ? 1 : -1, o = props.hammer.clone();
+    const p = game.player, s = p.size, size = s * 1.5 + 1.2, side = p.pos.x > 0 ? 1 : -1, o = props.hammer.clone();
     sound('whoosh');
     let hit = false;
     fx.prop(o, 1.35, (k) => {
