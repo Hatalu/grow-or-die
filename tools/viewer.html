@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8"><title>ดูตัวละครและท่าทาง</title>
+<style>body{margin:0;background:#8b8781;font:16px system-ui}nav{position:fixed;top:8px;left:8px;display:flex;gap:6px}button{padding:8px 14px}</style>
+<nav></nav>
+<script type="importmap">{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { loadCharacters, loadProps, Character, setupLook } from '../src/assets.js';
+const names = ['slime', 'jelly', 'spiky', 'frosty', 'ember', 'king', 'galaxy'];
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+document.body.append(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#8b8781');
+const cam = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
+setupLook(r, scene).castShadow = false;
+await loadCharacters(names);
+const cast = names.map((n, i) => { const c = new Character(n); c.root.position.set((i % 4 - 1.5) * 2.7 + (i > 3 ? 1.35 : 0), i < 4 ? 3 : 0, 0); scene.add(c.root); return c; });
+// viewer.html?props lines up the scenery, food and items instead.
+if (location.search === '?props') {
+  cast.forEach((c) => { c.root.visible = false; });
+  Object.values(await loadProps()).forEach((o, i) => { const s = 1.5 / Math.max(1, new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()).length() / 1.4); o.scale.setScalar(s); o.position.set((i % 8 - 3.5) * 1.7, 4.3 - Math.floor(i / 8) * 2, 0); scene.add(o); });
+}
+let mode = 'idle', yaw = 0;
+// Freezes one clip at a given fraction, for checking poses.
+window.pose = (clip, t, angle = 0) => { mode = null; for (const c of cast) { c.root.rotation.y = angle; for (const k of ['idle', 'run', 'eatAction']) { const a = c[k]; const on = k.startsWith(clip); a.reset().setEffectiveWeight(on ? 1 : 0).play(); a.paused = true; a.time = on ? t * a.getClip().duration : 0; } c.mixer.update(0); } draw(); };
+function draw() { const w = innerWidth, h = innerHeight; r.setSize(w, h); cam.aspect = w / h; cam.position.set(0, 3.4, Math.max(13.5, 23 / cam.aspect)); cam.lookAt(0, 2.5, 0); cam.updateProjectionMatrix(); r.render(scene, cam); }
+for (const [m, label] of [['idle', 'ยืน'], ['run', 'วิ่ง'], ['eat', 'กิน'], ['turn', 'หมุนดู']]) {
+  const b = document.createElement('button'); b.textContent = label;
+  b.onclick = () => { if (m === 'turn') yaw += Math.PI / 4; else { if (!mode) location.reload(); mode = m; } }; document.querySelector('nav').append(b);
+}
+const clock = new THREE.Timer(); let next = 0;
+(function loop(now) { requestAnimationFrame(loop); clock.update(now); if (!mode) return; const dt = Math.min(clock.getDelta(), 0.05);
+  if (mode === 'eat' && now > next) { cast.forEach((c) => c.eat()); next = now + 900; }
+  for (const c of cast) { c.root.rotation.y = yaw; c.update(dt, mode === 'run'); } draw(); })(0);
+window.ready = true;
+</script>
