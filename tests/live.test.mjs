@@ -80,7 +80,7 @@ test('bingo pays once when all nine are in, then starts over', () => {
 });
 test('the browser link reads gifts, likes and follows, and stops on a bad key', () => {
   const got = [], made = [];
-  class Fake { constructor(url) { this.url = new URL(url); made.push(this); } close() { this.shut = true; } }
+  class Fake { constructor(url) { this.url = new URL(url); made.push(this); } close() { this.shut = true; } readyState = 1; }
   const stop = followFromBrowser('me', 'k&y', (e) => got.push(e), Fake), w = made[0], say = (...messages) => w.onmessage({ data: JSON.stringify({ messages }) });
   assert.equal(w.url.searchParams.get('uniqueId'), 'me'); assert.equal(w.url.searchParams.get('apiKey'), 'k&y');
   const user = { userId: '7', uniqueId: 'nat', nickname: 'Nat' }; // field names of schema v2
@@ -89,11 +89,14 @@ test('the browser link reads gifts, likes and follows, and stops on a bad key', 
   assert.equal(got.length, 1, 'a greeting is not a live room yet');
   say({ type: 'roomInfo', data: {} });
   say(gift(1, 0), gift(3, 0), gift(3, 1));
-  say({ type: 'WebcastLikeMessage', data: { likeCount: 12, user } }, { type: 'WebcastSocialMessage', data: { user, common: { displayText: { key: 'pm_main_follow_message_viewer_2' } } } }, { type: 'WebcastChatMessage', data: {} });
-  assert.deepEqual(got.map((e) => e.state ?? `${e.kind}${e.count}`), ['connecting', 'live', 'gift1', 'gift2', 'like12', 'follow1']);
+  say({ type: 'WebcastLikeMessage', data: { likeCount: 12, user } }, { type: 'WebcastSocialMessage', data: { user, action: '1', common: { displayText: { displayType: 'pm_main_follow_message_viewer_2' } } } }, { type: 'WebcastSocialMessage', data: { user, action: '3', common: { displayText: { displayType: 'pm_mt_guidance_share', piecesList: [{ userValue: { user: { followInfo: {} } } }] } } } }, { type: 'WebcastChatMessage', data: {} });
+  assert.deepEqual(got.map((e) => e.state ?? `${e.kind}${e.count}`), ['connecting', 'live', 'gift1', 'gift2', 'like12', 'follow1', 'share1']);
   assert.deepEqual(got[2].gift, { id: '5655', name: 'Rose', coins: 1, image: 'https://x/r.webp' });
   w.onclose({ code: 4401 });
   assert.equal(got.at(-1).state, 'error'); assert.equal(made.length, 1);
+  stop.again();
+  assert.equal(made.length, 1, 'an open link gets a moment to prove it is alive');
+  w.readyState = 3;
   stop.again();
   assert.ok(w.shut); assert.equal(made.length, 2);
   made[1].onmessage({ data: JSON.stringify({ messages: [gift(3, 1)] }) });

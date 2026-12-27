@@ -43,8 +43,9 @@ const kindOf = ({ type, data }) => {
   if (type === 'WebcastGiftMessage') return 'gift';
   if (type === 'WebcastLikeMessage') return 'like';
   if (type !== 'WebcastSocialMessage') return null;
-  const key = JSON.stringify(data?.common?.displayText ?? '');
-  return key.includes('follow') || String(data?.action) === '1' ? 'follow' : key.includes('share') || String(data?.action) === '3' ? 'share' : null;
+  // Only the type: the text around it carries the whole user, who has "follow" fields of their own.
+  const about = String(data?.common?.displayText?.displayType ?? ''), action = String(data?.action);
+  return about.includes('follow') || action === '1' ? 'follow' : about.includes('share') || action === '3' ? 'share' : null;
 };
 
 // Close codes from eulerstream.com/docs/api/websockets: text, seconds until the next try (0 gives up).
@@ -52,17 +53,18 @@ const CLOSED = {
   4400: ['error', 'ชื่อผู้ใช้ไม่ถูกต้อง', 0], 4401: ['error', 'คีย์ Euler Stream ไม่ถูกต้อง', 0], 4403: ['error', 'คีย์นี้ไม่มีสิทธิ์ดูไลฟ์นี้', 0],
   4404: ['offline', 'ยังไม่พบไลฟ์ของบัญชีนี้ รอเชื่อมให้อัตโนมัติ', 30], 4005: ['offline', 'ไลฟ์จบแล้ว รอเชื่อมให้อัตโนมัติ', 30], 4429: ['error', 'เชื่อมต่อถี่เกินไป ระบบให้พักก่อน', 120],
 };
-/** Connects straight from the browser through Euler Stream, for pages with no bridge. Returns stop(), and stop.again() to reconnect now. */
+/** Connects straight from the browser through Euler Stream, for pages with no bridge. Returns stop(), and stop.again() for when the page has been in the background. */
 export function followFromBrowser(user, key, send, Socket = WebSocket) {
   let socket, timer, stopped = false;
   const streaks = new Streaks(); // outlives reconnects, so nothing is counted twice
   function open() {
     send({ kind: 'status', state: 'connecting', text: 'กำลังเชื่อมต่อ…' });
     let live = false;
-    socket = new Socket(`wss://ws.eulerstream.com?${new URLSearchParams({ uniqueId: user, apiKey: key })}`);
+    socket = new Socket(`wss://ws.eulerstream.com?${new URLSearchParams({ uniqueId: user, apiKey: key, schemaVersion: 'v2' })}`);
     socket.onmessage = ({ data }) => {
       let frame;
-      try { frame = JSON.parse(data); } catch { return; }
+      try { frame = JSON.parse(data); } catch { send({ kind: 'status', state: 'error', text: 'อ่านข้อมูลจาก Euler Stream ไม่ได้' }); return; }
+      clearTimeout(timer);
       // The service greets first and only then looks for the room, so wait for something from the room itself.
       if (!live && (frame.messages ?? [frame]).some((m) => /^(roomInfo|tiktok\.connect|Webcast)/.test(m.type))) { live = true; send({ kind: 'status', state: 'live', text: `เชื่อมกับ @${user} แล้ว` }); }
       for (const m of frame.messages ?? [frame]) {
@@ -79,5 +81,12 @@ export function followFromBrowser(user, key, send, Socket = WebSocket) {
   }
   const drop = () => { clearTimeout(timer); socket.onclose = socket.onmessage = null; socket.close(); };
   open();
-  return Object.assign(() => { stopped = true; drop(); }, { again() { if (!stopped) { drop(); open(); } } });
+  return Object.assign(() => { stopped = true; drop(); }, {
+    /** A live room is never quiet for long, so a link that stays silent is dead even if it looks open. */
+    again() {
+      if (stopped) return;
+      const renew = () => { drop(); open(); };
+      if (socket.readyState > 1) renew(); else { clearTimeout(timer); timer = setTimeout(renew, 8000); }
+    },
+  });
 }
