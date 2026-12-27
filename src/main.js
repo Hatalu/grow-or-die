@@ -1086,7 +1086,7 @@ function step(dt) {
 }
 
 try {
-  [props] = await Promise.all([loadProps(), loadCharacters(['slime', ...Object.keys(MONSTERS), ...Object.keys(BOSSES)]), document.fonts.load('700 60px Mitr', 'กA'), document.fonts.load('500 54px Mitr', 'กA')]);
+  [props] = await Promise.all([loadProps(), loadCharacters(['slime', ...Object.keys(MONSTERS), ...Object.keys(BOSSES)]), ...['700 60px Mitr', '500 54px Mitr'].map((f) => document.fonts.load(f, 'กA').catch(() => {}))]);
   for (const k in props) props[k].position.set(0, 0, 0);
   makeIcons();
   buildWorld(scene, props);
