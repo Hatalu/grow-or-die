@@ -62,5 +62,39 @@ export function pick(table, roll = Math.random()) {
   return all[all.length - 1][0];
 }
 
+/**
+ * Where the player walks when nobody steers. Runs from every boss and from monsters too big to eat, goes for the rest and for food.
+ * p, monsters and boss have pos, size and radius. Returns { x, z, goal }; pass the last answer back in so it does not dither between two.
+ */
+export function autopilot(p, food, monsters, boss, arena, last = { x: 0, z: 0, goal: null }) {
+  const threats = monsters.filter((m) => !canEat(p.size, m.size));
+  if (boss) threats.push(boss);
+  const gap = (x, z, o) => Math.hypot(x - o.pos.x, z - o.pos.z) - o.radius - p.radius;
+  let goal = null, best = 0;
+  const consider = (o, worth) => {
+    const away = Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z);
+    if (threats.some((t) => gap(o.pos.x, o.pos.z, t) < 1.5 + away)) return; // a threat would get there first
+    const value = worth / (away + 1) * (o === last.goal ? 1.6 : 1);
+    if (value > best) { best = value; goal = o; }
+  };
+  for (const f of food) if (!f.fly && f.pos.y < 1.5) consider(f, FOODS[f.kind].points);
+  for (const m of monsters) if (canEat(p.size, m.size)) consider(m, 100 * m.size);
+
+  const gx = goal ? goal.pos.x - p.pos.x : 0, gz = goal ? goal.pos.z - p.pos.z : 0, far = Math.hypot(gx, gz) || 1;
+  // Try steps all around, plus the straight line to the goal, and take the one that is closest to the goal and safe.
+  let out = { x: 0, z: 0, goal }, top = -Infinity;
+  for (let i = -1; i < 24; i++) {
+    const a = i < 0 ? Math.atan2(gz, gx) : (i * Math.PI) / 12, x = Math.cos(a), z = Math.sin(a);
+    let score = (x * gx + z * gz) / far + (x * last.x + z * last.z) * 0.4;
+    for (const ahead of [2, 5]) {
+      const qx = p.pos.x + x * ahead, qz = p.pos.z + z * ahead;
+      score -= Math.max(0, Math.hypot(qx, qz) - (arena - p.radius)) * 0.8;
+      for (const t of threats) score -= 8 * Math.max(0, 1 - gap(qx, qz, t) / (t === boss ? 11 : 8)) ** 2;
+    }
+    if (score > top) { top = score; out = { x, z, goal }; }
+  }
+  return goal || threats.length ? out : { x: 0, z: 0, goal };
+}
+
 /** A shock ring hurts only while its edge passes over you. */
 export const ringHits = (distance, ringRadius, bodyRadius) => Math.abs(distance - ringRadius) < bodyRadius * 0.6 + 0.4;

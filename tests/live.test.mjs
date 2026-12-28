@@ -107,7 +107,7 @@ test('the browser link reads gifts, likes and follows, and stops on a bad key', 
 
 test('the game contains no emoji, and viewers\' names lose theirs', () => {
   const emoji = /[\p{Extended_Pictographic}\p{Regional_Indicator}\ufe0f]/u;
-  const files = ['index.html', 'README.md', 'server.mjs', 'live.mjs', ...['main', 'settings', 'events', 'effects', 'sound', 'tiktok', 'logic', 'world', 'assets'].map((n) => `src/${n}.js`), 'src/style.css', 'src/gifts.json'];
+  const files = ['index.html', 'README.md', 'server.mjs', 'live.mjs', ...['main', 'settings', 'events', 'effects', 'sound', 'tiktok', 'logic', 'world', 'assets', 'cloud'].map((n) => `src/${n}.js`), 'src/style.css', 'src/gifts.json'];
   for (const f of files) assert.doesNotMatch(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), emoji, f);
   assert.equal(plain('\u{1F338} Nat\u2764\ufe0f 99 \u{1F1F9}\u{1F1ED}'), 'Nat 99');
   const like = (user) => flatten('like', { likeCount: 1, user }, new Streaks()).user;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loadCharacters, loadProps, Character, setupLook } from './assets.js';
 import { buildWorld, ARENA } from './world.js';
 import { Effects } from './effects.js';
-import { BOSSES, FOODS, MONSTERS, SPARE, canEat, hitLoss, massOf, pick, ringHits, sizeFor, sizeOf, tickRound } from './logic.js';
+import { BOSSES, FOODS, MONSTERS, SPARE, autopilot, canEat, hitLoss, massOf, pick, ringHits, sizeFor, sizeOf, tickRound } from './logic.js';
 import { effectText, eventById, eventForGift, markBingo, pointsOf } from './events.js';
 import { PAGE_SECONDS, assigned, bingoIds, drawLegend, eventPictures, picture, set, setupSettings, store, turnPage } from './settings.js';
 import { play as sound, setTense, setVolume, wake } from './sound.js';
@@ -265,7 +265,7 @@ function eatFood(f) {
   if (f.tag) dropTag(f.tag);
   swallow(p, f.obj);
   gain(points);
-  sound(points >= 40 ? 'big' : 'bite');
+  sound('bite', f.kind);
   fx.spray(p.mouth(), { apple: ['#ff5a4a', '#fff0d0'], berry: ['#8a6cff', '#e0d4ff'], banana: ['#ffe14a', '#fff6c0'] }[f.kind] ?? ['#ffd84a', '#7af4ff', '#ffffff'], points >= 40 ? 14 : 5, 3 + p.size, 0.6 + p.size * 0.15);
   if (points >= 40) fx.burst(p.mouth(), p.size);
 }
@@ -279,7 +279,7 @@ function eatMonster(m) {
   fx.spray(p.mouth(), ['#ffd84a', '#ff7ad0', '#7af4ff', '#ffffff'], 16, 4 + p.size, 0.8 + p.size * 0.3);
   fx.burst(p.mouth(), p.size * 1.1);
   gain(Math.round(100 * m.size));
-  sound('big');
+  sound('gulp');
 }
 
 function hurt(damage, from, slow = 0) {
@@ -304,7 +304,7 @@ function biteBoss() {
   b.stun = 1.2;
   b.skill = Math.min(b.skill, 1.3); // it answers every bite
   p.ch.eat();
-  sound('big');
+  sound('gulp');
   const away = new THREE.Vector3().subVectors(b.pos, p.pos).setY(0).normalize();
   b.push.copy(away).multiplyScalar(20);
   p.push.copy(away).multiplyScalar(-9);
@@ -746,10 +746,14 @@ for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) view.addEv
 function struggle() {
   if (game.timers?.freeze > 0) { game.timers.freeze -= 0.15; sound('crack'); fx.spray(game.player.mouth(), ['#c9f6ff', '#ffffff'], 4, 4, 1); }
 }
-function wish(out) {
+let auto = { x: 0, z: 0, goal: null }, autoWait = 0;
+/** The player walks by itself until a key or a finger steers. */
+function wish(out, dt) {
   out.set(stick.dx, 0, stick.dy);
   if (out.length() < 0.15) out.set(0, 0, 0);
   for (const k of keys) { out.x += MOVES[k][0]; out.z += MOVES[k][1]; }
+  if ((autoWait -= dt) <= 0) { autoWait = 0.12; auto = autopilot(game.player, game.food, game.monsters, game.boss, ARENA, auto); }
+  if (stick.id === null && !keys.size) out.set(auto.x, 0, auto.z);
   if (out.lengthSq() > 1) out.normalize();
   if (game.timers.reverse > 0) out.negate();
   if (game.timers.freeze > 0 || game.player.helpless) out.set(0, 0, 0);
@@ -767,7 +771,7 @@ function play(dt) {
   for (const k in t) t[k] = Math.max(0, t[k] - dt);
   if (frozen && !t.freeze) { sound('crack'); game.shake = Math.max(game.shake, 0.5); fx.spray(p.mouth(), ['#c9f6ff', '#ffffff', '#6fd3ee'], 50, 9, 2.4); }
 
-  wish(want);
+  wish(want, dt);
   if (t.slip > 0) { p.dir.lerp(want, 1 - Math.exp(-1.3 * dt)); p.spin = Math.max(p.spin, 0.5); p.heading += dt * 14; } else p.dir.copy(want);
   p.mass = massOf(sizeFor(game.score, store.target));
   p.move(dt, (6.4 + p.size * 0.9) * (t.bolt > 0 ? 1.55 : 1) * (t.slow > 0 ? 0.6 : 1));

@@ -52,7 +52,7 @@
     <button id="play" disabled>กำลังโหลด…</button>
     <button class="open-settings plain" type="button">ตั้งค่า TikTok ของขวัญ และเสียง</button>
     <p class="status"></p>
-    <p id="keys">เดินด้วย WASD หรือลูกศร บนมือถือให้ลากนิ้ว</p>
+    <p id="keys">ตัวละครเดินเอง อยากบังคับเองก็กด WASD ลูกศร หรือลากนิ้วได้</p>
   </main>
 
   <aside id="settings" aria-label="ตั้งค่า" hidden>
@@ -66,7 +66,17 @@
     </form>
     <p class="status"></p>
     <p class="hint">เริ่มไลฟ์ก่อนแล้วค่อยเชื่อม ไม่ต้องใช้รหัสผ่าน ชื่อผู้ใช้จะถูกส่งไปที่ Euler Stream ซึ่งเป็นบริการภายนอกที่ช่วยเปิดการเชื่อมต่อ</p>
-    <p class="hint web-only">สมัครฟรีที่ <a href="https://www.eulerstream.com" target="_blank" rel="noreferrer">eulerstream.com</a> แล้วสร้าง API Key มาใส่ คีย์จะเก็บไว้ในเบราว์เซอร์เครื่องนี้และส่งไปที่ Euler Stream เท่านั้น อย่าเปิดหน้านี้ให้คนดูเห็นตอนไลฟ์</p>
+    <p class="hint web-only">สมัครฟรีที่ <a href="https://www.eulerstream.com" target="_blank" rel="noreferrer">eulerstream.com</a> แล้วสร้าง API Key มาใส่ คีย์จะเก็บไว้ในเบราว์เซอร์เครื่องนี้และส่งไปที่ Euler Stream เท่านั้น (ถ้าเปิดใช้ตั้งค่าเดียวกันทุกเครื่อง จะเก็บใน GitHub ของคุณด้วย) อย่าเปิดหน้านี้ให้คนดูเห็นตอนไลฟ์</p>
+
+    <h3>ใช้ตั้งค่าเดียวกันทุกเครื่อง</h3>
+    <form id="sync">
+      <label>โทเค็น GitHub ของคุณ <input id="token" type="password" autocomplete="off" placeholder="วางโทเค็นที่นี่"></label>
+      <button>เปิดใช้</button>
+      <button id="share" type="button" hidden>คัดลอกลิงก์ส่วนตัว</button>
+    </form>
+    <p class="status" id="synced"></p>
+    <p class="hint">กด <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=Grow+or+Die" target="_blank" rel="noreferrer">สร้างโทเค็น</a> เลือก Expiration เป็น No expiration แล้วกด Generate token นำมาวางที่นี่ครั้งเดียว ตั้งค่ากับคีย์ Euler จะเก็บใน Gist ลับของคุณ จากนั้นคัดลอกลิงก์ส่วนตัวไปเปิดในเครื่องอื่นครั้งแรกครั้งเดียว</p>
+    <p class="hint">ลิงก์ส่วนตัวเหมือนรหัสผ่าน อย่าให้คนดูเห็น</p>
 
     <h3>เป้าหมาย</h3>
     <div class="pair">

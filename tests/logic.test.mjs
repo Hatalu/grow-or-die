@@ -47,3 +47,28 @@ test('shock ring hurts at its edge only', () => {
   assert.ok(!L.ringHits(5, 2, 0.75));
   assert.ok(!L.ringHits(5, 8, 0.75));
 });
+
+const at = (x, z, size = 1, kind = 'apple') => ({ kind, pos: { x, y: 0, z }, size, radius: 0.75 * size });
+const go = (food, monsters = [], boss = null, me = at(0, 0), last) => L.autopilot(me, food, monsters, boss, 40, last);
+test('walks to food and to monsters small enough to eat', () => {
+  assert.ok(go([at(5, 0)]).x > 0.95);
+  const prey = at(0, -6, 0.6);
+  assert.equal(go([at(5, 0)], [prey]).goal, prey);
+  assert.deepEqual(go([]), { x: 0, z: 0, goal: null });
+  assert.equal(go([{ ...at(5, 0), fly: {} }]).goal, null, 'food in the air is left alone');
+});
+test('runs from monsters it cannot eat, equal ones too, and from bosses at any size', () => {
+  for (const size of [1, 1.3]) assert.ok(go([at(4, 0)], [at(3, 0, size)]).x < 0, `monster of size ${size}`);
+  assert.ok(go([at(-9, 0)], [], at(-5, 0, 2.2), at(0, 0, 3.4)).x > 0);
+  const between = go([], [at(3, 0, 1.3), at(-3, 0, 1.3)]);
+  assert.ok(Math.abs(between.z) > 0.8, 'slips out between two');
+});
+test('does not run into the wall', () => {
+  const d = go([], [at(34, 0, 1.3)], null, at(39, 0));
+  assert.ok(39 + d.x * 2 < 40.5 && Math.abs(d.z) > 0.5, JSON.stringify(d));
+});
+test('keeps its goal when another is about as good', () => {
+  const a = at(5, 0), b = at(-4.8, 0);
+  assert.equal(go([a, b]).goal, b);
+  assert.equal(go([a, b], [], null, at(0, 0), { x: 0, z: 0, goal: a }).goal, a);
+});
